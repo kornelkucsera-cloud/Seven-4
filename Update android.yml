@@ -1,0 +1,321 @@
+name: Build Seven APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create project files
+        run: |
+          mkdir -p "$(dirname '.gitignore')"
+          cat > '.gitignore' <<'SEVEN_EOF'
+          .gradle/
+          build/
+          local.properties
+          .idea/
+          *.iml
+          SEVEN_EOF
+          mkdir -p "$(dirname 'README.md')"
+          cat > 'README.md' <<'SEVEN_EOF'
+          # Seven — Android widget
+
+          A minimal dark-only Android app with a seven-cell weekly home-screen widget.
+
+          ## Features in this starter project
+          - Seven unlabeled weekday cells (Monday through Sunday).
+          - Tap a cell on the widget to toggle it.
+          - Initial selection: first three cells.
+          - Settings screen with selectable cells, themes, color swatches, shape, size, spacing, radius and border width.
+          - Week rollover at Monday 00:00 local time, with a scheduled reset and a week-number fallback when the app/widget is opened.
+          - Resizable Android home-screen widget.
+
+          ## Build
+          Open this folder in Android Studio (Giraffe or newer), allow Gradle sync, then choose **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
+
+          Package: `com.example.seven`
+          Minimum Android: 8.0 (API 26)
+
+          ## Notes
+          - The launcher controls the overall widget footprint; resize it by long-pressing the widget on the home screen. The in-app size control adjusts the cell height where supported by the Android widget host.
+          - Exact alarm permission behavior varies by Android version and device manufacturer. If exact alarms are unavailable, Android uses an inexact idle-compatible alarm, and the week boundary is also checked on the next widget/app update.
+          - Debug build for personal use.
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/build.gradle.kts')"
+          cat > 'app/build.gradle.kts' <<'SEVEN_EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.example.seven"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.example.seven"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/src/main/AndroidManifest.xml')"
+          cat > 'app/src/main/AndroidManifest.xml' <<'SEVEN_EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+              <application android:theme="@style/AppTheme" android:label="@string/app_name" android:icon="@drawable/ic_seven" android:roundIcon="@drawable/ic_seven" android:allowBackup="true">
+                  <activity android:name=".SettingsActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <receiver android:name=".SevenWidgetProvider" android:label="@string/app_name" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data android:name="android.appwidget.provider" android:resource="@xml/seven_widget_info" />
+                  </receiver>
+                  <receiver android:name=".WidgetActionReceiver" android:exported="false" />
+                  <receiver android:name=".WeekResetReceiver" android:exported="false" />
+                  <receiver android:name=".BootReceiver" android:enabled="true" android:exported="true">
+                      <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+                  </receiver>
+              </application>
+          </manifest>
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/example/seven/SettingsActivity.kt')"
+          cat > 'app/src/main/java/com/example/seven/SettingsActivity.kt' <<'SEVEN_EOF'
+          package com.example.seven
+
+          import android.app.Activity
+          import android.appwidget.AppWidgetManager
+          import android.content.ComponentName
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.view.View
+          import android.widget.*
+
+          class SettingsActivity : Activity() {
+              private var selected = 7
+              private lateinit var preview: LinearLayout
+              private lateinit var countLabel: TextView
+              private val palettes = listOf(
+                  intArrayOf(0xFF101216.toInt(),0xFF9BB7CC.toInt(),0xFF20252D.toInt(),0xFF71889B.toInt()),
+                  intArrayOf(0xFF101014.toInt(),0xFFB7A0FF.toInt(),0xFF252132.toInt(),0xFF806BC2.toInt()),
+                  intArrayOf(0xFF101512.toInt(),0xFF9CCB9F.toInt(),0xFF202B24.toInt(),0xFF668B6A.toInt()),
+                  intArrayOf(0xFF17110F.toInt(),0xFFFFA477.toInt(),0xFF30211C.toInt(),0xFFB56F4F.toInt()),
+                  intArrayOf(0xFF10151A.toInt(),0xFF75C9D6.toInt(),0xFF1E2A30.toInt(),0xFF548F9B.toInt()),
+                  intArrayOf(0xFF111111.toInt(),0xFFE0E0E0.toInt(),0xFF292929.toInt(),0xFF777777.toInt())
+              )
+              private val paletteNames = listOf("Midnight", "Violet", "Forest", "Ember", "Arctic", "Mono")
+              private var paletteIndex = 0
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  SevenCore.ensureWeek(this)
+                  selected = SevenCore.mask(this)
+                  val p = SevenCore.prefs(this)
+                  paletteIndex = p.getInt("palette", 0).coerceIn(0, palettes.lastIndex)
+                  buildUi()
+              }
+
+              private fun buildUi() {
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(16,18,22)); setPadding(dp(20),dp(22),dp(20),dp(24)) }
+                  val scroll = ScrollView(this).apply { addView(root) }
+                  val title = TextView(this).apply { text = "Seven"; textSize = 30f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD }
+                  root.addView(title)
+                  val addWidget = button("Widget hozzáadása a kezdőképernyőhöz") {
+                      val mgr = AppWidgetManager.getInstance(this)
+                      if (mgr.isRequestPinAppWidgetSupported) {
+                          mgr.requestPinAppWidget(ComponentName(this, SevenWidgetProvider::class.java), null, null)
+                      } else {
+                          Toast.makeText(this, "Ez az indító nem támogatja. Add hozzá a Widgetek menüben.", Toast.LENGTH_LONG).show()
+                      }
+                  }
+                  root.addView(addWidget, fullWidth())
+                  root.addView(label("Heti kijelölés"))
+                  countLabel = label(""); root.addView(countLabel)
+                  preview = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0,dp(12),0,dp(12)) }
+                  root.addView(preview, LinearLayout.LayoutParams(-1, dp(76)))
+                  renderPreview()
+                  val save = button("OK – hét indítása") { SevenCore.setMask(this, selected, true); finish() }
+                  root.addView(save, fullWidth())
+                  root.addView(label("Megjelenés"))
+                  root.addView(label("Témák"))
+                  val themes = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  paletteNames.forEachIndexed { index, name ->
+                      val b = button(name) {
+                          paletteIndex = index
+                          val colors = palettes[index]
+                          val keys = arrayOf(SevenCore.PREF_BG,SevenCore.PREF_ON,SevenCore.PREF_OFF,SevenCore.PREF_BORDER)
+                          keys.forEachIndexed { i, key -> SevenCore.prefs(this).edit().putInt(key, colors[i]).apply() }
+                          SevenCore.prefs(this).edit().putInt("palette", index).apply(); renderPreview(); SevenCore.refresh(this)
+                      }
+                      themes.addView(b, fullWidth())
+                  }
+                  root.addView(themes)
+                  root.addView(label("Egyedi színek"))
+                  val colorKeys = listOf("Háttér" to SevenCore.PREF_BG, "Kijelölt" to SevenCore.PREF_ON, "Üres" to SevenCore.PREF_OFF, "Keret" to SevenCore.PREF_BORDER)
+                  colorKeys.forEach { (name,key) ->
+                      val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                      row.addView(label(name), LinearLayout.LayoutParams(0, dp(48), 1f))
+                      val swatches = intArrayOf(Color.WHITE,0xFF9BB7CC.toInt(),0xFFB7A0FF.toInt(),0xFF9CCB9F.toInt(),0xFFFFA477.toInt(),0xFF75C9D6.toInt(),0xFF20252D.toInt(),0xFF000000.toInt())
+                      swatches.forEach { color ->
+                          val dot = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color); setStroke(dp(1),0xFF777777.toInt()) }; setOnClickListener { SevenCore.put(this@SettingsActivity,key,color); renderPreview() } }
+                          row.addView(dot, LinearLayout.LayoutParams(dp(25),dp(25)).apply { setMargins(dp(3),0,dp(3),0) })
+                      }
+                      root.addView(row)
+                  }
+                  addSeek(root, "Rubrika mérete", "size", 28, 100, 64)
+                  addSeek(root, "Rubrikák közötti távolság", "gap", 0, 20, 5)
+                  addSeek(root, "Lekerekítés", SevenCore.PREF_RADIUS, 0, 50, 12)
+                  addSeek(root, "Keret vastagsága", SevenCore.PREF_BORDER_WIDTH, 0, 8, 2)
+                  root.addView(label("Rubrikaforma"))
+                  val spinner = Spinner(this)
+                  spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("Négyzetes", "Kör", "Lekerekített"))
+                  spinner.setSelection(SevenCore.int(this, SevenCore.PREF_SHAPE, 0).coerceIn(0,2))
+                  spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                      override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                      override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) { SevenCore.put(this@SettingsActivity,SevenCore.PREF_SHAPE,position); renderPreview() }
+                  }
+                  root.addView(spinner, fullWidth())
+                  root.addView(label("A widget mérete a kezdőképernyőn hosszan nyomva is módosítható."))
+                  setContentView(scroll)
+              }
+
+              private fun renderPreview() {
+                  if (!::preview.isInitialized) return
+                  preview.removeAllViews()
+                  val size = SevenCore.int(this,"size",64).coerceIn(28,100)
+                  val gap = SevenCore.int(this,"gap",5).coerceIn(0,20)
+                  for (i in 0..6) {
+                      val v = View(this)
+                      val on = selected and (1 shl i) != 0
+                      val bg = if (on) SevenCore.color(this,SevenCore.PREF_ON,0xFF9BB7CC.toInt()) else SevenCore.color(this,SevenCore.PREF_OFF,0xFF20252D.toInt())
+                      val shape = SevenCore.int(this,SevenCore.PREF_SHAPE,0)
+                      val radius = when(shape) { 1 -> 1000f; 2 -> dp(size.coerceAtMost(64)) * SevenCore.int(this,SevenCore.PREF_RADIUS,12).coerceIn(0,50) / 100f; else -> 0f }
+                      v.background = GradientDrawable().apply { setColor(bg); cornerRadius = radius; setStroke(dp(SevenCore.int(this@SettingsActivity,SevenCore.PREF_BORDER_WIDTH,2)),SevenCore.color(this@SettingsActivity,SevenCore.PREF_BORDER,0xFF71889B.toInt())) }
+                      v.setOnClickListener { selected = selected xor (1 shl i); renderPreview() }
+                      preview.addView(v, LinearLayout.LayoutParams(0,dp(size.coerceAtMost(64)),1f).apply { setMargins(dp(gap/2),0,dp(gap/2),0) })
+                  }
+                  countLabel.text = "${Integer.bitCount(selected)} / 7 kijelölve"
+              }
+
+              private fun addSeek(root: LinearLayout, title: String, key: String, min: Int, max: Int, default: Int) {
+                  root.addView(label(title))
+                  val seek = SeekBar(this).apply { this.max = max-min; progress = (SevenCore.int(this@SettingsActivity,key,default)-min).coerceIn(0,max-min) }
+                  seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                      override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) { if (fromUser) { SevenCore.prefs(this@SettingsActivity).edit().putInt(key,progress+min).apply(); renderPreview() } }
+                      override fun onStartTrackingTouch(sb: SeekBar?) {}
+                      override fun onStopTrackingTouch(sb: SeekBar?) { SevenCore.refresh(this@SettingsActivity) }
+                  })
+                  root.addView(seek, fullWidth())
+              }
+              private fun label(text: String) = TextView(this).apply { this.text = text; textSize = 15f; setTextColor(0xFFE1E5EA.toInt()); setPadding(0,dp(12),0,dp(6)) }
+              private fun button(text: String, action: () -> Unit) = Button(this).apply { this.text = text; isAllCaps = false; setTextColor(Color.WHITE); setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF29313B.toInt())); setOnClickListener { action() } }
+              private fun fullWidth() = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) }
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+          }
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/example/seven/SevenCore.kt')"
+          cat > 'app/src/main/java/com/example/seven/SevenCore.kt' <<'SEVEN_EOF'
+          package com.example.seven
+
+          import android.app.AlarmManager
+          import android.app.PendingIntent
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.os.Build
+          import android.appwidget.AppWidgetManager
+          import java.time.DayOfWeek
+          import java.time.LocalDate
+          import java.time.ZoneId
+          import java.time.ZonedDateTime
+
+          object SevenCore {
+              private const val PREF = "seven_preferences"
+              private const val KEY_MASK = "mask"
+              private const val KEY_WEEK = "week"
+              private const val KEY_ACTIVE = "active"
+              private const val KEY_BG = "bg"
+              private const val KEY_ON = "on"
+              private const val KEY_OFF = "off"
+              private const val KEY_BORDER = "border"
+              private const val KEY_RADIUS = "radius"
+              private const val KEY_BORDER_WIDTH = "border_width"
+              private const val KEY_GAP = "gap"
+              private const val KEY_SIZE = "size"
+              private const val KEY_SHAPE = "shape"
+
+              private val defaults = intArrayOf(0xFF101216.toInt(), 0xFF9BB7CC.toInt(), 0xFF20252D.toInt(), 0xFF71889B.toInt())
+              fun prefs(c: Context) = c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+              fun mask(c: Context): Int { ensureWeek(c); return prefs(c).getInt(KEY_MASK, 0b0000111) }
+              fun active(c: Context) = prefs(c).getBoolean(KEY_ACTIVE, false)
+              fun setMask(c: Context, mask: Int, active: Boolean = true) {
+                  prefs(c).edit().putInt(KEY_MASK, mask and 0x7f).putBoolean(KEY_ACTIVE, active).putString(KEY_WEEK, weekKey()).apply()
+                  refresh(c)
+              }
+              fun toggle(c: Context, day: Int) {
+                  ensureWeek(c)
+                  val p = prefs(c); val next = p.getInt(KEY_MASK, 7) xor (1 shl day)
+                  p.edit().putInt(KEY_MASK, next).putBoolean(KEY_ACTIVE, true).apply(); refresh(c)
+              }
+              fun color(c: Context, key: String, default: Int) = prefs(c).getInt(key, default)
+              fun int(c: Context, key: String, default: Int) = prefs(c).getInt(key, default)
+              fun put(c: Context, key: String, value: Int) { prefs(c).edit().putInt(key, value).apply(); refresh(c) }
+              fun weekKey(): String {
+                  val d = LocalDate.now(); return "${d.get(java.time.temporal.WeekFields.ISO.weekBasedYear())}-W${d.get(java.time.temporal.WeekFields.ISO.weekOfWeekBasedYear())}"
+              }
+              fun ensureWeek(c: Context) {
+                  val p = prefs(c); val current = weekKey()
+                  val savedWeek = p.getString(KEY_WEEK, null)
+                  if (savedWeek == null) {
+                      p.edit().putInt(KEY_MASK, 0b0000111).putBoolean(KEY_ACTIVE, false).putString(KEY_WEEK, current).apply()
+                  } else if (savedWeek != current) {
+                      p.edit().putInt(KEY_MASK, 0).putBoolean(KEY_ACTIVE, false).putString(KEY_WEEK, current).apply()
+                  }
+                  scheduleReset(c)
+              }
+              fun scheduleReset(c: Context) {
+                  val next = ZonedDateTime.now().with(java.time.temporal.TemporalAdjusters.next(DayOfWeek.MONDAY)).toLocalDate().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                  val intent = Intent(c, WeekResetReceiver::class.java)
+                  val pi = PendingIntent.getBroadcast(c, 71, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                  val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                  try {
+                      if (Build.VERSION.SDK_INT >= 23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi) else am.setExact(AlarmManager.RTC_WAKEUP, next, pi)
+                  } catch (_: SecurityException) { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pi) }
+              }
+              fun refresh(c: Context) {
+                  val manager = AppWidgetManager.getInstance(c)
+                  val ids = manager.getAppWidgetIds(android.content.ComponentName(c, SevenWidgetProvider::class.java))
+                  ids.forEach { SevenWidgetProvider.update(c, manager, it) }
+              }
+              fun makeTile(c: Context, selected: Boolean): Bitmap {
+                  val size = 160
+                  val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                  val canvas = Canvas(bitmap)
+                  val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                  val bg = color(c, KEY_BG, defaults[0]); val on = color(c, KEY_ON, defaults[1]); val off = color(c, KE
