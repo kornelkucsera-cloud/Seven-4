@@ -1,4 +1,4 @@
-name: Build Seven APK
+ name: Build Seven APK
 
 on:
   workflow_dispatch:
@@ -318,4 +318,237 @@ jobs:
                   val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
                   val canvas = Canvas(bitmap)
                   val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-                  val bg = color(c, KEY_BG, defaults[0]); val on = color(c, KEY_ON, defaults[1]); val off = color(c, KE
+                  val bg = color(c, KEY_BG, defaults[0]); val on = color(c, KEY_ON, defaults[1]); val off = color(c, KEY_OFF, defaults[2]); val border = color(c, KEY_BORDER, defaults[3])
+                  val shape = int(c, KEY_SHAPE, 0)
+                  val radius = if (shape == 1) size / 2f else if (shape == 2) size * int(c, KEY_RADIUS, 12).coerceIn(0,50) / 100f else 0f
+                  val inset = (int(c, KEY_BORDER_WIDTH, 2).coerceIn(0, 12) * 2f).coerceAtLeast(1f)
+                  paint.color = bg; canvas.drawColor(android.graphics.Color.TRANSPARENT)
+                  val rect = RectF(inset, inset, size-inset, size-inset)
+                  paint.style = Paint.Style.FILL; paint.color = if (selected) on else off
+                  canvas.drawRoundRect(rect, radius, radius, paint)
+                  paint.style = Paint.Style.STROKE; paint.strokeWidth = int(c, KEY_BORDER_WIDTH, 2).coerceIn(0, 12).toFloat().coerceAtLeast(1f)
+                  paint.color = border; canvas.drawRoundRect(rect, radius, radius, paint)
+                  return bitmap
+              }
+              const val PREF_SIZE = "size"
+              const val PREF_GAP = "gap"
+              const val PREF_BG = "bg"
+              const val PREF_ON = "on"
+              const val PREF_OFF = "off"
+              const val PREF_BORDER = "border"
+              const val PREF_RADIUS = "radius"
+              const val PREF_BORDER_WIDTH = "border_width"
+              const val PREF_SHAPE = "shape"
+          }
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/example/seven/SevenWidgetProvider.kt')"
+          cat > 'app/src/main/java/com/example/seven/SevenWidgetProvider.kt' <<'SEVEN_EOF'
+          package com.example.seven
+
+          import android.app.PendingIntent
+          import android.appwidget.AppWidgetManager
+          import android.appwidget.AppWidgetProvider
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.widget.RemoteViews
+
+          class SevenWidgetProvider : AppWidgetProvider() {
+              override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+                  SevenCore.ensureWeek(context)
+                  ids.forEach { update(context, manager, it) }
+              }
+              companion object {
+                  fun update(context: Context, manager: AppWidgetManager, id: Int) {
+                      SevenCore.ensureWeek(context)
+                      val views = RemoteViews(context.packageName, R.layout.widget_seven)
+                      val mask = SevenCore.mask(context)
+                      val ids = intArrayOf(R.id.day0,R.id.day1,R.id.day2,R.id.day3,R.id.day4,R.id.day5,R.id.day6)
+                      val gap = SevenCore.int(context, SevenCore.PREF_GAP, 5).coerceIn(0, 20)
+                      val tileSize = SevenCore.int(context, SevenCore.PREF_SIZE, 64).coerceIn(28, 100)
+                      ids.forEachIndexed { day, viewId ->
+                          views.setImageViewBitmap(viewId, SevenCore.makeTile(context, (mask and (1 shl day)) != 0))
+                          val gapPx = (gap * context.resources.displayMetrics.density).toInt()
+                          views.setViewPadding(viewId, gapPx, 0, gapPx, 0)
+                          if (android.os.Build.VERSION.SDK_INT >= 31) views.setViewLayoutHeight(viewId, tileSize.toFloat(), android.util.TypedValue.COMPLEX_UNIT_DIP)
+                          val intent = Intent(context, WidgetActionReceiver::class.java).putExtra("day", day)
+                          val pi = PendingIntent.getBroadcast(context, id * 10 + day, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                          views.setOnClickPendingIntent(viewId, pi)
+                      }
+                      manager.updateAppWidget(id, views)
+                  }
+              }
+          }
+
+          class WidgetActionReceiver : android.content.BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) { SevenCore.toggle(context, intent.getIntExtra("day", 0).coerceIn(0,6)) }
+          }
+          class WeekResetReceiver : android.content.BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                  SevenCore.prefs(context).edit().putInt("mask", 0).putBoolean("active", false).putString("week", SevenCore.weekKey()).apply()
+                  SevenCore.scheduleReset(context); SevenCore.refresh(context)
+              }
+          }
+          class BootReceiver : android.content.BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) { SevenCore.ensureWeek(context); SevenCore.refresh(context) }
+          }
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable-nodpi/ic_seven.png')"
+          base64 -d > 'app/src/main/res/drawable-nodpi/ic_seven.png' <<'SEVEN_EOF'
+          iVBORw0KGgoAAAANSUhEUgAAAbAAAAGwCAYAAADITjAqAAAIWUlEQVR4Xu3YMW4bRxiAUSnIAQQV
+          PkSaIEfxEQz3Lt24duMyfeAj5CiGG19HgQI4ooiIy9XMLvCR73UqZv7RaLEfqdu7+zcPNwAQ80vs
+          vADwLwEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgS
+          MACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnA
+          AEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAED
+          IEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyA
+          JAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACS
+          BAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgS
+          MACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnA
+          AEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAED
+          IEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyA
+          JAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACS
+          BAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgS
+          MACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyAJAEDIEnAAEgSMACSBAyApF+Tp97Z
+          u4+fN5v49cun6Xs77xP3e+N58DxcrNu7+zcPF/vbDdoyBMdmvGid92Xud1vud1sz7vcS+RfiC/aM
+          waPReaPr1xqdN7p+rdF5o+vXGp03un6t0Xmj69canTe6fq2951X4BvY/jh+W337/Y7O/54/v357t
+          /ZpPWs77si3u9++//jwxcczb9x+mPw/O++Qa7/eS+QZ2ZM8YPDqO49pPWs572uz73TIGj473H30e
+          nPe5a7vfSydgJ2z5zevQrDmz9lkya86sfZbMmrN1DH6aNWfWPktmzZm1z5JZc2bts2SvOUUCduDw
+          0+6sl965Dued+6nbec83er97v0QO573meXDe067hfq+BgAGQJGAAJAkYAEkCBkCSgAGQJGAAJAkY
+          AEkCBkCSgAGQJGAAJAkYAEkCBkCSgAGQJGAAJAkYAEkCBkCSgAGQJGAAJAkYAEkCBkCSgAGQJGAA
+          JAkYAEkCBkCSgAGQJGAAJAkYAEkCBkCSgAGQJGAAJAkYAEkCBkCSgAGQJGAAJAkYAEkCBkCSgAGQ
+          JGAAJAkYAEkCBkCSgAGQJGAAJAkYAEkCBkCSgAGQJGAAJAkYAEkCBkCSgAGQJGAAJAkYAEkCBkCS
+          gAGQJGAAJAkYAEkCBkCSgB34+uXTfz/9+P5t1z/o4bzDc5zivOcbvd+37z+cP2yCw3mveR6c97Rr
+          uN9rIGAn7BWxWXNm7bNk1pxZ+yyZNWevKMyaM2ufJbPmzNpnyaw5s/ZZstecIgE7cvxpd9bL7yXH
+          +5/7afsn5z1t9v1u/TI53n/0eXDe567tfi/d7d39m4dL/yVf493Hz69ZNmTty+qQ8y5zv9tyv9sa
+          ud9L5RvYC/Z+WEbnja5fa3Te6Pq1RueNrl9rdN7o+rVG542uX2t03uj6tfaeV+Eb2Bm2/HazxYPp
+          vE/c743nwfNwsQQMgCT/QgQgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIE
+          DIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIw
+          AJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAA
+          SBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMg
+          ScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAk
+          AQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIE
+          DIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIw
+          AJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAA
+          SBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMg
+          ScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAk
+          AQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIE
+          DIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIw
+          AJIEDICkfwAttoS2ixNnugAAAABJRU5ErkJggg==
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable-nodpi/widget_preview.png')"
+          base64 -d > 'app/src/main/res/drawable-nodpi/widget_preview.png' <<'SEVEN_EOF'
+          iVBORw0KGgoAAAANSUhEUgAAAjAAAACMCAYAAABiZpNIAAAF20lEQVR4Xu3aMY4TWRQF0GE0C0AE
+          LIIEsRSWgMgJSYhJCMkRS2ApiITtMOqRGFnGpnn8/15xrXPirvr/XZft2+V68PDR429/AQAE+Tto
+          rwAA/1FgAIA4CgwAEEeBAQDiKDAAQBwFBgCIo8AAAHEUGAAgjgIDAMRRYACAOAoMABBHgQEA4igw
+          AEAcBQYAiKPAAABxFBgAII4CAwDEUWAAgDgKDAAQR4EBAOIoMABAHAUGAIijwAAAcRQYACCOAgMA
+          xFFgAIA4CgwAEEeBAQDiKDAAQBwFBgCIo8AAAHEUGAAgjgIDAMRRYACAOAoMABBHgQEA4igwAEAc
+          BQYAiPPPETt+8frtEcuWfHz3pvT3neRVI68aedXIq0ZeNfL6dQ8ePnr87df//PclvCjXHFFm5FUj
+          rxp51cirRl418vo9Iz8hJb84d6b3P73ebtP7n15vt+n9T6+32/T+p9fbbXr/0+vtNr3/6fV2O3L/
+          rXdgrg325Omz3Rlu9/XL54vn7LwbI68aedVcy+vTh/e1Ex3g+ctXf8z7UV6Xub5q5LWurcBcenES
+          isu5S0Wmo8TIq0ZeNZfySvgiPnepyEy9H+V1neurRl57tBSY8xcnsbjcV2R2fmjKq0ZeNed5JX4R
+          31dkOt+P8vo511eNvPZpfwbmFsrLnak5ptbpNjXH1Drdpua4hS/jO1NzTK3TbWqOqXW6Tc0xtU63
+          o+bYXmBO2+XUh/KU03l2Pbgkrxp51ZzmddSHTJfTeTrej/K6n+urRl57bS0wuz5EUqzOu3p8mtV5
+          V49Pszrv6vFpVuddPT7N6ryrx6dZnXf1+DQT824tMKdu7e7Ld11zdZ33aF1zdZ33aF1z3drdhO+6
+          5uo679G65uo679G65uo679Gm52orMAAAXbYVmFt+NuHcjmdh5FUjr5pb/q393I5nYeRVI68aefXY
+          VmAAAKYoMABAHAUGAIijwAAAcRQYACCOAgMAxFFgAIA4CgwAEEeBAQDiKDAAQBwFBgCIo8AAAHEU
+          GAAgjgIDAMRRYACAOAoMABBHgQEA4igwAEAcBQYAiKPAAABxFBgAII4CAwDEUWAAgDgKDAAQR4EB
+          AOIoMABAHAUGAIijwAAAcRQYACCOAgMAxFFgAIA4CgwAEEeBAQDiKDAAQBwFBgCIo8AAAHEUGAAg
+          jgIDAMRRYACAOAoMABBnW4H5+O7N/8N//fI5LoiK0/lO566QV428ak7zev7yVe3gMKfz7Xg/yut+
+          rq8aefXYVmAAAKa0FZhbvQvTNVfXeY/WNVfXeY/WNdet3lXomqvrvEfrmqvrvEfrmqvrvEebnmtr
+          gfnd27epVuddPT7N6ryrx6dZnXf1+DSr864en2Z13tXj06zOu3p8mol5txaYO7f8rMKOZ1/OyatG
+          XjW3/Nv7jmdffvZ+nP5vspu8auRV05HXfbYXmHNdt8SnTc0xtU63qTmm1uk2NcetfClPzTG1Trep
+          OabW6TY1x9Q63Y6a48HDR4+/dQz34vXbH0775OmzjqVaXfpi6bg1Jq8aedVcyuvTh/e1k/wBLn1Q
+          Tr0f5XWd66tGXnu0FZg7l16kOwlF5tp/xB0flt/Jq0ZeNdfySvhivvYf3hHvR3ld5vqqkde61gJz
+          3xdzks4PynPXLuwk8qqRV428auRVI6+aybxOtT8Dc+eo4XaZ3v/0ertN7396vd2m9z+93m7T+59e
+          b7fp/U+vt9v0/qfX2+3I/Y/cgUm8w3DkiyKvNQl3sFxfNfKqkVeNvGr+lLwOKTAAACtGfkICANhJ
+          gQEA4igwAEAcBQYAiKPAAABxFBgAII4CAwDEUWAAgDgKDAAQR4EBAOIoMABAHAUGAIijwAAAcRQY
+          ACCOAgMAxFFgAIA4CgwAEEeBAQDiKDAAQBwFBgCIo8AAAHEUGAAgjgIDAMRRYACAOAoMABBHgQEA
+          4igwAEAcBQYAiKPAAABxFBgAII4CAwDEUWAAgDgKDAAQR4EBAOIoMABAHAUGAIijwAAAcf4FNf6D
+          VSRMJ18AAAAASUVORK5CYII=
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/src/main/res/layout/widget_seven.xml')"
+          cat > 'app/src/main/res/layout/widget_seven.xml' <<'SEVEN_EOF'
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="horizontal" android:gravity="center" android:padding="4dp"
+              android:background="@android:color/transparent">
+              <ImageView android:id="@+id/day0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="" />
+              <ImageView android:id="@+id/day1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="" />
+              <ImageView android:id="@+id/day2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="" />
+              <ImageView android:id="@+id/day3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="" />
+              <ImageView android:id="@+id/day4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="" />
+              <ImageView android:id="@+id/day5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="" />
+              <ImageView android:id="@+id/day6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="" />
+          </LinearLayout>
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/src/main/res/values/strings.xml')"
+          cat > 'app/src/main/res/values/strings.xml' <<'SEVEN_EOF'
+          <resources>
+              <string name="app_name">Seven</string>
+              <string name="widget_description">Seven heti rubrikás widget</string>
+          </resources>
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/src/main/res/values/styles.xml')"
+          cat > 'app/src/main/res/values/styles.xml' <<'SEVEN_EOF'
+          <resources>
+              <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+                  <item name="android:fontFamily">sans</item>
+                  <item name="android:colorAccent">#91AFC4</item>
+                  <item name="android:windowLightStatusBar">false</item>
+                  <item name="android:statusBarColor">#101216</item>
+                  <item name="android:navigationBarColor">#101216</item>
+                  <item name="android:windowBackground">#101216</item>
+                  <item name="android:windowLightNavigationBar">false</item>
+              </style>
+          </resources>
+          SEVEN_EOF
+          mkdir -p "$(dirname 'app/src/main/res/xml/seven_widget_info.xml')"
+          cat > 'app/src/main/res/xml/seven_widget_info.xml' <<'SEVEN_EOF'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="180dp" android:minHeight="48dp"
+              android:minResizeWidth="110dp" android:minResizeHeight="40dp"
+              android:targetCellWidth="4" android:targetCellHeight="1"
+              android:updatePeriodMillis="0" android:initialLayout="@layout/widget_seven"
+              android:previewImage="@drawable/widget_preview"
+              android:description="@string/widget_description"
+              android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen" />
+          SEVEN_EOF
+          mkdir -p "$(dirname 'build.gradle.kts')"
+          cat > 'build.gradle.kts' <<'SEVEN_EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          SEVEN_EOF
+          mkdir -p "$(dirname 'gradle.properties')"
+          cat > 'gradle.properties' <<'SEVEN_EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          SEVEN_EOF
+          mkdir -p "$(dirname 'settings.gradle.kts')"
+          cat > 'settings.gradle.kts' <<'SEVEN_EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = "Seven"
+          include(":app")
+          SEVEN_EOF
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build debug APK
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Seven-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+          
