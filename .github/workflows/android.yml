@@ -1,4 +1,4 @@
- name: Build Seven APK
+name: Build Seven APK
 
 on:
   workflow_dispatch:
@@ -236,7 +236,7 @@ jobs:
               private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
           }
           SEVEN_EOF
-          mkdir -p "$(dirname 'app/src/main/java/com/example/seven/SevenCore.kt')"
+                    mkdir -p "$(dirname 'app/src/main/java/com/example/seven/SevenCore.kt')"
           cat > 'app/src/main/java/com/example/seven/SevenCore.kt' <<'SEVEN_EOF'
           package com.example.seven
 
@@ -435,7 +435,7 @@ jobs:
           DIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIwAJIEDIAkAQMgScAASBIw
           AJIEDICkfwAttoS2ixNnugAAAABJRU5ErkJggg==
           SEVEN_EOF
-          mkdir -p "$(dirname 'app/src/main/res/drawable-nodpi/widget_preview.png')"
+                    mkdir -p "$(dirname 'app/src/main/res/drawable-nodpi/widget_preview.png')"
           base64 -d > 'app/src/main/res/drawable-nodpi/widget_preview.png' <<'SEVEN_EOF'
           iVBORw0KGgoAAAANSUhEUgAAAjAAAACMCAYAAABiZpNIAAAF20lEQVR4Xu3aMY4TWRQF0GE0C0AE
           LIIEsRSWgMgJSYhJCMkRS2ApiITtMOqRGFnGpnn8/15xrXPirvr/XZft2+V68PDR429/AQAE+Tto
